@@ -1,0 +1,221 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ────────────────────────────────────────────────────────────────────
+
+enum ServerTier {
+  TRUSTED
+  BYO
+}
+
+enum ServerStatus {
+  ACTIVE
+  INACTIVE
+  ERROR
+}
+
+enum GrantTargetType {
+  SERVER
+  NAMESPACE
+  TOOL
+}
+
+enum MemberRole {
+  OWNER
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+// ─── Core ─────────────────────────────────────────────────────────────────────
+
+model Organization {
+  id        String   @id @default(uuid())
+  name      String
+  slug      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members  OrganizationMember[]
+  projects Project[]
+  roles    Role[]
+  servers  McpServer[]
+
+  @@map("organizations")
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  displayName  String   @map("display_name")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  orgMemberships     OrganizationMember[]
+  projectMemberships ProjectMember[]
+  ownedServers       McpServer[]
+  grants             Grant[]
+  auditLogs          AuditLog[]
+
+  @@map("users")
+}
+
+model OrganizationMember {
+  id        String     @id @default(uuid())
+  role      MemberRole @default(MEMBER)
+  createdAt DateTime   @default(now())
+
+  organizationId String       @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  userId String @map("user_id")
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+  @@map("organization_members")
+}
+
+// ─── Projects ─────────────────────────────────────────────────────────────────
+
+model Project {
+  id          String   @id @default(uuid())
+  name        String
+  slug        String
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  organizationId String       @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  members       ProjectMember[]
+  serverEntries ProjectServer[]
+  grants        Grant[]
+  auditLogs     AuditLog[]
+
+  @@unique([organizationId, slug])
+  @@map("projects")
+}
+
+model ProjectMember {
+  id        String     @id @default(uuid())
+  role      MemberRole @default(MEMBER)
+  createdAt DateTime   @default(now())
+
+  projectId String  @map("project_id")
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  userId String @map("user_id")
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+  @@map("project_members")
+}
+
+// ─── MCP Servers ──────────────────────────────────────────────────────────────
+
+model McpServer {
+  id          String       @id @default(uuid())
+  name        String
+  description String?
+  url         String
+  tier        ServerTier   @default(TRUSTED)
+  status      ServerStatus @default(ACTIVE)
+  metadata    Json?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  organizationId String       @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  ownerId String?    @map("owner_id")
+  owner   User?      @relation(fields: [ownerId], references: [id])
+
+  projectEntries ProjectServer[]
+  grants         Grant[]
+
+  @@map("mcp_servers")
+}
+
+model ProjectServer {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+
+  projectId String  @map("project_id")
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  serverId String    @map("server_id")
+  server   McpServer @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, serverId])
+  @@map("project_servers")
+}
+
+// ─── RBAC / Grants ────────────────────────────────────────────────────────────
+
+model Role {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  createdAt   DateTime @default(now())
+
+  organizationId String       @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  grants Grant[]
+
+  @@unique([organizationId, name])
+  @@map("roles")
+}
+
+model Grant {
+  id          String          @id @default(uuid())
+  targetType  GrantTargetType @map("target_type")
+  targetRef   String?         @map("target_ref")
+  constraints Json?
+  createdAt   DateTime        @default(now())
+  expiresAt   DateTime?       @map("expires_at")
+
+  userId String @map("user_id")
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  roleId String? @map("role_id")
+  role   Role?   @relation(fields: [roleId], references: [id])
+
+  projectId String  @map("project_id")
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  serverId String    @map("server_id")
+  server   McpServer @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@map("grants")
+}
+
+// ─── Audit ────────────────────────────────────────────────────────────────────
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  action     String
+  resource   String
+  resourceId String?  @map("resource_id")
+  payload    Json?
+  createdAt  DateTime @default(now())
+
+  actorId String @map("actor_id")
+  actor   User   @relation(fields: [actorId], references: [id])
+
+  projectId String?  @map("project_id")
+  project   Project? @relation(fields: [projectId], references: [id])
+
+  @@index([actorId])
+  @@index([projectId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
